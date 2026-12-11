@@ -9,6 +9,7 @@ use Swoole\Http\Response;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class HttpServerTest extends TestCase
 {
@@ -33,6 +34,31 @@ class HttpServerTest extends TestCase
         $this->assertCount(2, $headers['set-cookie']);
         $this->assertStringStartsWith('session=abc;', $headers['set-cookie'][0]);
         $this->assertStringStartsWith('remember=xyz;', $headers['set-cookie'][1]);
+    }
+
+    /**
+     * A stream goes out in pieces as it is written, so an export never sits whole in the worker, and no piece is empty.
+     */
+    public function testAStreamGoesOutAsItIsWritten(): void
+    {
+        $sfResponse = new StreamedResponse(static function () {
+            echo str_repeat('a', 9000);
+            echo str_repeat('b', 9000);
+        });
+
+        $writes = [];
+        $response = $this->createStub(Response::class);
+        $response->method('write')->willReturnCallback(static function (string $data) use (&$writes) {
+            $writes[] = $data;
+
+            return true;
+        });
+
+        // Only the conversion is under test: no server is bound.
+        $server = new \ReflectionClass(HttpServer::class)->newInstanceWithoutConstructor();
+        new \ReflectionMethod($server, 'toSwooleResponse')->invoke($server, $sfResponse, $response);
+
+        $this->assertSame([str_repeat('a', 9000), str_repeat('b', 9000)], $writes);
     }
 
     public function testATlsListenerMarksTheRequestSecure(): void

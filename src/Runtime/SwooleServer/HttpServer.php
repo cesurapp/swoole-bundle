@@ -85,11 +85,14 @@ class HttpServer
         switch (true) {
             case $sfResponse instanceof BinaryFileResponse && $sfResponse->headers->has('Content-Range'):
             case $sfResponse instanceof StreamedResponse:
-                ob_start(static function ($buffer) use ($response) {
-                    $response->write($buffer);
+                // 8 KB pieces as they are written: a long stream (an export) never sits whole in the worker
+                ob_start(static function (string $buffer) use ($response) {
+                    if ('' !== $buffer) {
+                        $response->write($buffer);
+                    }
 
                     return '';
-                });
+                }, 8192);
                 $sfResponse->sendContent();
                 ob_end_clean();
                 $response->end();
