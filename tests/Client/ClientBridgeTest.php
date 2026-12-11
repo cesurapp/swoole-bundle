@@ -99,24 +99,52 @@ class ClientBridgeTest extends KernelTestCase
     {
         /** @var SwooleBridge $bridge */
         $bridge = self::getContainer()->get('http_client');
+        [$cert, $key] = self::localhostCertificate();
 
         $scheduler = new Scheduler();
-        $scheduler->add(function () use ($bridge) {
+        $scheduler->add(function () use ($bridge, $cert, $key) {
             Coroutine::set(['log_level' => SWOOLE_LOG_ERROR]); // each refused handshake logs a warning
 
             $this->assertSame(200, SwooleClient::create('https://www.google.com')->setRequiredSsl()->get()->statusCode);
 
-            // A self-signed certificate, and one issued for another host
-            foreach (['https://self-signed.badssl.com', 'https://wrong.host.badssl.com'] as $url) {
-                $this->assertSame(SWOOLE_ERROR_SSL_VERIFY_FAILED, SwooleClient::create($url)->setRequiredSsl()->get()->errCode);
-            }
+            // A local server with a self-signed certificate issued for localhost: no outside site decides the result
+            $server = new Coroutine\Http\Server('127.0.0.1', 0, true);
+            $server->set(['ssl_cert_file' => $cert, 'ssl_key_file' => $key]);
+            $server->handle('/', static fn ($request, $response) => $response->end('ok'));
+            Coroutine::create(static fn () => $server->start());
+            $localhost = 'https://localhost:'.$server->port;
+            $otherHost = 'https://127.0.0.1:'.$server->port;
+
+            // Untrusted; trusted for its host; trusted, but issued for another host
+            $this->assertSame(SWOOLE_ERROR_SSL_VERIFY_FAILED, SwooleClient::create($localhost)->setRequiredSsl()->get()->errCode);
+            $this->assertSame(200, SwooleClient::create($localhost)->setRequiredSsl()->setOptions(['ssl_cafile' => $cert])->get()->statusCode);
+            $this->assertSame(SWOOLE_ERROR_SSL_VERIFY_FAILED, SwooleClient::create($otherHost)->setRequiredSsl()->setOptions(['ssl_cafile' => $cert])->get()->errCode);
 
             // Through the bridge the certificate is verified unless Symfony's verify_peer turns it off
-            $this->assertSame(-1, $bridge->request('GET', 'https://wrong.host.badssl.com')->getStatusCode());
-            $this->assertSame(-1, $bridge->request('GET', 'https://self-signed.badssl.com')->getStatusCode());
-            $this->assertSame(200, $bridge->request('GET', 'https://self-signed.badssl.com', ['verify_peer' => false])->getStatusCode());
+            $this->assertSame(-1, $bridge->request('GET', $localhost)->getStatusCode());
+            $this->assertSame(200, $bridge->request('GET', $localhost, ['verify_peer' => false])->getStatusCode());
+
+            $server->shutdown();
         });
         $scheduler->start();
+        array_map(unlink(...), [$cert, $key]);
+    }
+
+    /**
+     * A certificate issued for localhost and signed by its own key, and that key, as files.
+     *
+     * @return array{string, string}
+     */
+    private static function localhostCertificate(): array
+    {
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']), null, $key, 1, ['digest_alg' => 'sha256']);
+
+        $files = [(string) tempnam(sys_get_temp_dir(), 'crt'), (string) tempnam(sys_get_temp_dir(), 'key')];
+        openssl_x509_export_to_file($cert, $files[0]);
+        openssl_pkey_export_to_file($key, $files[1]);
+
+        return $files;
     }
 
     public function testClientTimeout(): void

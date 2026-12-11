@@ -73,7 +73,8 @@ class SwooleBundle extends AbstractBundle
                     'timeout' => $config['http_client_timeout'],
                     'max_duration' => $config['http_client_max_duration'],
                 ]])
-                ->setDecoratedService('http_client', invalidBehavior: ContainerInterface::IGNORE_ON_INVALID_REFERENCE);
+                // Wraps the framework's http_client, or is http_client where there is none (no symfony/http-client)
+                ->setDecoratedService('http_client', invalidBehavior: ContainerInterface::NULL_ON_INVALID_REFERENCE);
             if ('test' === $container->env()) {
                 $def->setPublic(true);
             }

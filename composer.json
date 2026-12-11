@@ -27,7 +27,6 @@
         "symfony/http-client-contracts": "^3.7"
     },
     "require-dev": {
-        "symfony/http-client": "^8.1",
         "symfony/process": "^8.1",
         "symfony/uid": "^8.1",
         "php-cs-fixer/shim": "^3.95",

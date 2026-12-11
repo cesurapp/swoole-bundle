@@ -31,7 +31,6 @@ class Kernel extends BaseKernel
     {
         $container->extension('framework', [
             'test' => true,
-            'http_client' => [],
         ]);
 
         // Swoole Bundle Default Configuration
