@@ -61,6 +61,39 @@ class HttpServerTest extends TestCase
         $this->assertSame([str_repeat('a', 9000), str_repeat('b', 9000)], $writes);
     }
 
+    /**
+     * A piece the client no longer takes ends the stream there: the rest is never produced, and the refused piece
+     * reaches nothing else, the worker's own output (its log) least of all.
+     */
+    public function testAStreamStopsWhenTheClientLeaves(): void
+    {
+        $produced = 0;
+        $sfResponse = new StreamedResponse(static function () use (&$produced) {
+            for ($i = 0; $i < 5; ++$i) {
+                ++$produced;
+                echo str_repeat('x', 9000);
+            }
+        });
+
+        // The client takes the first piece, then is gone
+        $writes = 0;
+        $response = $this->createStub(Response::class);
+        $response->method('write')->willReturnCallback(static function () use (&$writes) {
+            return 1 === ++$writes;
+        });
+
+        // Only the conversion is under test: no server is bound.
+        $server = new \ReflectionClass(HttpServer::class)->newInstanceWithoutConstructor();
+        $level = ob_get_level();
+        ob_start();
+        new \ReflectionMethod($server, 'toSwooleResponse')->invoke($server, $sfResponse, $response);
+        $output = ob_get_clean();
+
+        $this->assertSame(2, $produced);
+        $this->assertSame('', $output);
+        $this->assertSame($level, ob_get_level());
+    }
+
     public function testATlsListenerMarksTheRequestSecure(): void
     {
         $this->assertSame('https://api.test/x', $this->toSymfonyRequest(SWOOLE_SOCK_TCP | SWOOLE_SSL)->getUri());

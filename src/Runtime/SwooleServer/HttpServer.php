@@ -85,16 +85,7 @@ class HttpServer
         switch (true) {
             case $sfResponse instanceof BinaryFileResponse && $sfResponse->headers->has('Content-Range'):
             case $sfResponse instanceof StreamedResponse:
-                // 8 KB pieces as they are written: a long stream (an export) never sits whole in the worker
-                ob_start(static function (string $buffer) use ($response) {
-                    if ('' !== $buffer) {
-                        $response->write($buffer);
-                    }
-
-                    return '';
-                }, 8192);
-                $sfResponse->sendContent();
-                ob_end_clean();
+                $this->stream($sfResponse, $response);
                 $response->end();
                 break;
             case $sfResponse instanceof BinaryFileResponse:
@@ -102,6 +93,35 @@ class HttpServer
                 break;
             default:
                 $response->end($sfResponse->getContent());
+        }
+    }
+
+    /**
+     * 8 KB pieces as they are written: a long stream (an export) never sits whole in the worker. A piece the client no
+     * longer takes ends the stream at that write, so the rest is never produced. PHP hands the refused piece to the
+     * buffer above: the outer one keeps it out of the worker's own output, its log.
+     */
+    private function stream(SymfonyResponse $sfResponse, Response $response): void
+    {
+        $level = ob_get_level();
+        ob_start();
+        ob_start(static function (string $buffer) use ($response) {
+            if ('' !== $buffer && !$response->write($buffer)) {
+                throw new ClientGoneException();
+            }
+
+            return '';
+        }, 8192);
+
+        try {
+            $sfResponse->sendContent();
+            ob_end_clean();
+        } catch (ClientGoneException) {
+            // The client left: nothing more to send
+        } finally {
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
         }
     }
 
